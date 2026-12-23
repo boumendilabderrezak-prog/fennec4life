@@ -1,1 +1,84 @@
-
+<!doctype html><html lang="fr"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>fennec4life</title><link rel="icon" href="logo.svg"><link rel="manifest" href="manifest.json">
+<link href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@500;800&display=swap" rel="stylesheet">
+<style>
+:root{--sable:#fbe9d2;--terre:#b4561f;--nuit:#2b1a10;--vert:#0a7d34;--rouge:#c81d28}
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0;font:500 1rem 'Baloo 2',sans-serif;background:var(--sable);color:var(--nuit)}
+header{background:var(--terre);color:#fff;text-align:center;padding:1rem}
+header img{width:min(190px,45vw)}h1{font-size:clamp(2rem,8vw,3.5rem);margin:0;font-weight:800}
+main{max-width:46rem;margin:auto;padding:1rem}
+form{display:flex;gap:.5rem;flex-wrap:wrap}input{flex:1;min-width:12rem}
+input,button{font:inherit;padding:.7rem 1rem;border-radius:10px;border:2px solid var(--nuit)}
+button{background:var(--vert);color:#fff;cursor:pointer}button.stop{background:var(--rouge)}
+video{width:100%;aspect-ratio:16/9;background:#000;border-radius:14px}
+ul{list-style:none;padding:0}li button{width:100%;text-align:left;background:#fff;color:var(--nuit);margin-bottom:.5rem}
+</style></head><body>
+<header><img src="logo.svg" alt="Fennec vert et blanc avec une étoile rouge"><h1>fennec4life</h1><p>En direct, et rien n’est gardé après.</p></header>
+<main>
+<section id="home">
+<form id="form"><input id="title" placeholder="Titre de votre live" maxlength="60"><button>Lancer mon live</button></form>
+<h2>Lives en cours</h2><ul id="list"></ul>
+</section>
+<section id="room" hidden>
+<h2 id="status"></h2><video id="video" autoplay playsinline controls></video>
+<p><button id="quit" class="stop"></button></p>
+</section>
+</main>
+<script src="/socket.io/socket.io.js"></script>
+<script>
+const $ = id => document.getElementById(id), socket = io(), peers = {};
+const config = { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] }; // ajoutez un serveur TURN en production
+let stream = null;
+function room(text, button) { $('home').hidden = true; $('room').hidden = false; $('status').textContent = text; $('quit').textContent = button; }
+function home() {
+  Object.keys(peers).forEach(close);
+  stream?.getTracks().forEach(t => t.stop()); stream = null;
+  $('video').srcObject = null; $('home').hidden = false; $('room').hidden = true;
+}
+function close(id) { peers[id]?.close(); delete peers[id]; }
+function peer(id) {
+  const p = peers[id] = new RTCPeerConnection(config);
+  p.onicecandidate = e => e.candidate && socket.emit('signal', { to: id, data: { ice: e.candidate } });
+  p.ontrack = e => $('video').srcObject = e.streams[0];
+  return p;
+}
+$('form').onsubmit = async e => {
+  e.preventDefault();
+  try { stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true }); }
+  catch { return alert('Autorisez la caméra et le micro (HTTPS ou localhost obligatoire).'); }
+  $('video').muted = true; $('video').srcObject = stream;
+  socket.emit('start', $('title').value);
+  room('Vous êtes en direct', 'Terminer le live');
+};
+$('quit').onclick = () => { socket.emit(stream ? 'stop' : 'leave'); home(); };
+socket.on('lives', lives => {
+  $('list').replaceChildren(...lives.filter(l => l.id !== socket.id).map(l => {
+    const li = document.createElement('li'), b = document.createElement('button');
+    b.textContent = `🔴 ${l.title} (${l.viewers} spectateur(s))`;
+    b.onclick = () => { $('video').muted = false; room(l.title, 'Quitter'); socket.emit('watch', l.id); };
+    li.append(b); return li;
+  }));
+  if (!$('list').children.length) $('list').textContent = 'Aucun live pour le moment. Lancez le premier !';
+});
+socket.on('viewer', async id => {
+  const p = peer(id);
+  stream.getTracks().forEach(t => p.addTrack(t, stream));
+  await p.setLocalDescription(await p.createOffer());
+  socket.emit('signal', { to: id, data: { sdp: p.localDescription } });
+});
+socket.on('signal', async ({ from, data }) => {
+  const p = peers[from] || peer(from);
+  if (data.ice) return p.addIceCandidate(data.ice).catch(() => {});
+  await p.setRemoteDescription(data.sdp);
+  if (data.sdp.type === 'offer') {
+    await p.setLocalDescription(await p.createAnswer());
+    socket.emit('signal', { to: from, data: { sdp: p.localDescription } });
+  }
+});
+socket.on('left', close);
+socket.on('ended', () => { home(); alert('Ce live est terminé. Il a été supprimé.'); });
+socket.on('disconnect', () => home());
+navigator.serviceWorker?.register('sw.js');
+</script></body></html>

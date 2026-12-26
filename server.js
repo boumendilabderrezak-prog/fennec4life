@@ -4,7 +4,7 @@ const express = require('express');
 const app = express();
 const server = require('http').createServer(app);
 const io = require('socket.io')(server);
-app.use(express.static(__dirname + '/public'));
+app.use(express.static(__dirname + '/Public'));
 
 const lives = new Map(); // id du diffuseur -> { id, title, viewers }
 const update = () => io.emit('lives', [...lives.values()].map(l => ({ id: l.id, title: l.title, yt: l.yt, viewers: l.viewers.size })));
